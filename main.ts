@@ -107,10 +107,17 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
   if (state.warmingUp) return [];
 
   const qty = state.positions.get(SYMBOL)?.qty ?? 0n;
+  // A position worth less than the minimum notional ($1) can never be sold:
+  // the harness rejects the order (below_min_notional) and the dust would
+  // otherwise block every later trend entry. Treat it as flat — the dust
+  // stays in the position and is flattened at the end of the window.
+  const minNotional = BigInt(state.hello.fees.min_notional_quote_units);
+  const posValue = state.value(SYMBOL, qty);
+  const effectivelyFlat = qty === 0n || posValue < minNotional;
 
   // --- trend leg (decides first) ---
   if (trendCooldown > 0) trendCooldown -= 1;
-  if (qty === 0n) {
+  if (effectivelyFlat) {
     trendPeak = 0n;
     trendEntry = 0n;
     trendHold = 0;
@@ -141,7 +148,6 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
       return [{ side: 'buy', symbol: SYMBOL, notional_quote_units: GRID_SIZE, max_slippage_bps: MAX_SLIPPAGE_BPS }];
     }
     if (close * GRID_STEP_UP_DEN >= gridLast * GRID_STEP_UP_NUM) {
-      const posValue = state.value(SYMBOL, qty);
       if (posValue >= GRID_SIZE) {
         gridLast = close;
         const sellQty = qtyForValue(GRID_SIZE, close);
